@@ -13,3 +13,4 @@ dependencies:
     - pip>=26.2.0
     - msgpack>=1.2.3
     - colorama==0.4.6
+    - numerizer==0.2.4
