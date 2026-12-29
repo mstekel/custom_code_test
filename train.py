@@ -2,6 +2,7 @@ from pa.dsw import DswClient
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OrdinalEncoder
+import pandas as pd
 
 client = DswClient()
 
@@ -20,5 +21,12 @@ model = Pipeline([
 model.fit(train_X, train_Y)
 
 predicted = model.predict(test_X)
+
+predictions = pd.Series(predicted, index=test_X.index)
+
+client.evaluate_predictions(
+    predictions=predictions, 
+    submit_metrics=True
+)
 
 print("Hello")
