@@ -1,12 +1,74 @@
-from pa.dsw import DswClient, ClassificationPrediction, ClassificationPredictionProbability
+import logging
+import sys
 
-client = DswClient()
-model = client.get_model()
+_stdout_handler = logging.StreamHandler(sys.stdout)
+_stdout_handler.addFilter(lambda r: r.levelno < logging.WARNING)
+_stderr_handler = logging.StreamHandler(sys.stderr)
+_stderr_handler.setLevel(logging.WARNING)
 
-data = client.get_data_stream()
+logging.basicConfig(
+    level=logging.DEBUG,
+    format='%(asctime)s [%(levelname)s] %(message)s',
+    handlers=[
+        _stdout_handler,
+        _stderr_handler,
+    ]
+)
 
-target_column = data.target_column
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.DEBUG)
 
-for batch in data.read():
-    values = batch.drop(columns=[target_column], errors='ignore') if target_column else batch
-    print('Batch finished')
+try:
+    from pa.dsw import DswClient, ClassificationPrediction, ClassificationPredictionProbability
+except Exception as e:
+    logger.error(f"Import failed: {e}", exc_info=True)
+    sys.exit(1)
+
+
+def main():
+    dsw_client = DswClient()
+
+    model = dsw_client.get_model()
+    logger.info(f"Model type: {type(model).__name__}")
+    if hasattr(model, 'feature_names_in_'):
+        logger.info(f"[PREDICT] Model expects features ({len(model.feature_names_in_)}): {list(model.feature_names_in_)}")
+
+    data = dsw_client.get_data_stream()
+
+    batch_number = 0
+    for batch in data.read():
+        batch_number += 1
+        target_col = data.target_column
+        features = batch.drop(columns=[target_col], errors='ignore') if target_col else batch
+        logger.info(f"[PREDICT] Incoming features ({len(features.columns)}): {list(features.columns)}")
+
+        predictions = []
+        failed = 0
+        for i in features.index:
+            try:
+                row = features.loc[[i]]
+                probabilities = [
+                    ClassificationPredictionProbability(label=str(cls), probability=float(prob))
+                    for cls, prob in zip(model.classes_, model.predict_proba(row)[0])
+                ]
+                predictions.append(ClassificationPrediction(
+                    id=i,
+                    predicted_label=str(model.predict(row)[0]),
+                    probabilities=probabilities
+                ))
+            except Exception as e:
+                logger.error(f"Prediction failed for id={i}: {e}", exc_info=True)
+                failed += 1
+
+        dsw_client.write_predictions(predictions, batch_number)
+        logger.info(f"Wrote {len(predictions)} predictions, {failed} failed")
+
+    logger.info("Batch loop complete")
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        logger.error(f"Fatal error: {e}", exc_info=True)
+        sys.exit(1)
